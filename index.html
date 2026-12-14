@@ -635,7 +635,7 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
 
   <div class="grid layout-main">
     <section class="card">
-      <div class="title-row"><div><div class="title">Evolução do saldo devedor</div><div class="tiny">Linha mensal com destaque para pontos de virada</div></div><span id="saldoBadge" class="badge blue">—</span></div>
+      <div class="title-row"><div><div class="title">Evolução do saldo devedor</div><div class="tiny">Saldos de fechamento · meses pendentes ficam fora do gráfico</div></div><span id="saldoBadge" class="badge blue">—</span></div>
       <div class="chart-wrap chart-area"><div id="saldoTip" class="chart-tooltip"></div><svg id="saldoChart" viewBox="0 0 920 350" aria-label="Gráfico do saldo devedor"></svg></div><div id="saldoSummary" class="chart-summary"></div>
       
     </section>
@@ -835,6 +835,7 @@ async function loadCloudData(){
     if(response.status===404) return {ok:false,reason:"not_configured"};
     if(!response.ok) throw new Error("HTTP "+response.status);
     const payload=await response.json();
+    if(document.getElementById("editorModal")?.classList.contains("open"))return {ok:false};
     if(payload?.data){
       state.data=clone(payload.data);
       Object.keys(ORIGINAL).forEach(k=>{ if(!Array.isArray(state.data[k])) state.data[k]=clone(ORIGINAL[k]); });
@@ -873,6 +874,7 @@ let cloudSyncInFlight=false;
 let lastCloudUpdatedAt=null;
 
 async function refreshCloudData({silent=false} = {}){
+  if(document.getElementById("editorModal")?.classList.contains("open"))return {ok:false};
   if(cloudSyncInFlight) return {ok:false,reason:"in_flight"};
   cloudSyncInFlight=true;
   try{
@@ -929,21 +931,21 @@ function num(v){ const n=Number(v); return Number.isFinite(n)?n:0; }
 function fmtMonth(s){ const [y,m]=s.split("-"); const names=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"]; return names[Number(m)-1]+"/"+y.slice(2); }
 function filtered(rows){ return Array.isArray(rows) ? rows.filter(r=>r && r[0]>=state.start && r[0]<=state.end) : []; }
 
-function withSaldoEvolution(rows){
-  const ordered=(Array.isArray(rows)?rows:[]).slice().sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
-  let accumulatedFromJuly=0;
-  return ordered.map(r=>{
-    const month=String(r[0]);
-    const monthlySaldo=num(r[1]);
-    const copy=[...r];
-    if(month<="2026-06"){
-      copy[6]=monthlySaldo;
-    }else{
-      accumulatedFromJuly+=monthlySaldo;
-      copy[6]=accumulatedFromJuly;
-    }
+function closingBalance(row){
+  const raw=normalizeEditorNumber(row?.[1]);
+  return raw!=="" && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+function balanceRows(rows){
+  const sorted=rows.slice().sort((a,b)=>a[0].localeCompare(b[0]));
+  return sorted.map((row,i)=>{
+    const copy=[...row], current=closingBalance(row), previous=closingBalance(sorted[i-1]);
+    copy[1]=current;
+    copy[6]=current==null||previous==null ? "-" : Math.round((current-previous)*100)/100;
     return copy;
   });
+}
+function withSaldoEvolution(rows){
+  return balanceRows(rows).filter(r=>r[1]!=null).map(r=>{r[6]=r[1];return r});
 }
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
@@ -1083,22 +1085,25 @@ function barChart(id, rows, cols, labels, colors, alignCallouts=false){
   if(!rows.length){el.innerHTML='<text x="50%" y="50%" text-anchor="middle" fill="#667085">Sem dados no período</text>';return}
 
   const vals=cols.map(c=>rows.map(r=>num(r[c])));
-  const max=Math.max(1,...vals.flat()), groupW=(W-pl-pr)/rows.length;
+  const min=Math.min(0,...vals.flat()), max=Math.max(1,...vals.flat());
+  const barY=v=>pt+(H-pt-pb)*(max-v)/(max-min), zero=barY(0);
+  const groupW=(W-pl-pr)/rows.length;
   const barW=Math.max(5,Math.min(18,(groupW*.68)/cols.length));
   let s=`<line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#d7dde6"/>`;
 
   for(let g=0;g<=3;g++){
     const yy=pt+(H-pt-pb)*(1-g/3);
-    const val=max*g/3;
+    const val=min+(max-min)*g/3;
     s+=`<line x1="${pl}" y1="${yy}" x2="${W-pr}" y2="${yy}" stroke="#edf0f4"/>`;
-    if(g>0) s+=`<text x="${pl-8}" y="${yy+4}" text-anchor="end" font-size="10.5" fill="#667085">${compactMoney(val)}</text>`;
+    if(g>0 || min<0) s+=`<text x="${pl-8}" y="${yy+4}" text-anchor="end" font-size="10.5" fill="#667085">${compactMoney(val)}</text>`;
   }
 
+  if(min<0) s+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+zero+'" y2="'+zero+'" stroke="#64748b"/>';
   rows.forEach((r,i)=>{
     cols.forEach((c,j)=>{
-      const v=num(r[c]), h=(H-pt-pb)*v/max;
+      const v=num(r[c]), h=Math.abs(barY(v)-zero);
       const x=pl+i*groupW+(groupW-cols.length*barW)/2+j*barW;
-      const y=H-pb-h;
+      const y=Math.min(zero,barY(v));
       const bw=Math.max(3,barW-2);
       s+=`<rect data-tooltip-bar="1" data-i="${i}" data-si="${j}" x="${x}" y="${y}" width="${bw}" height="${h}" rx="3" fill="${colors[j]}">
         <title>${fmtMonth(r[0])} · ${labels[j]}: ${money(v)}</title>
@@ -1114,10 +1119,10 @@ function barChart(id, rows, cols, labels, colors, alignCallouts=false){
 
     [{i:maxIndex,v:maxVal,tag:"Máx."},{i:minIndex,v:minVal,tag:"Mín."}].forEach((p,idx)=>{
       if(p.v===0 && p.tag==="Mín." && maxVal>0) return;
-      const h=(H-pt-pb)*p.v/max;
+      
       const x=pl+p.i*groupW+(groupW-cols.length*barW)/2+j*barW;
       const bw=Math.max(3,barW-2);
-      const cx=x+bw/2, y=H-pb-h;
+      const cx=x+bw/2, y=barY(p.v);
       // Use the same callout dimensions and typography as line charts.
       const labelW=112,labelH=30;
       let bx=cx-labelW/2;
@@ -1151,9 +1156,9 @@ function barChart(id, rows, cols, labels, colors, alignCallouts=false){
 function renderKPIs(rows){
   const latest=rows.at(-1), ar=rows.map(r=>num(r[4])), cond=rows.map(r=>num(r[2])), gar=rows.map(r=>num(r[5])), fund=rows.map(r=>num(r[3]));
   const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0, total=a=>a.reduce((x,y)=>x+y,0);
-  const saldo=rows.reduce((sum,r)=>sum+num(r[1]),0);
+  const saldo=closingBalance(latest);
   const cards=[
-    ["Saldo atual",money(saldo),saldo>=0?"positivo":"negativo",saldo>=0?"green":"red"],
+    ["Saldo atual",saldo==null?"Pendente":money(saldo),latest?"Fechamento · "+fmtMonth(latest[0]):"Sem dados",saldo==null?"amber":saldo>=0?"green":"red"],
     ["Arrecadação média",money(avg(ar)),"por mês","blue"],
     ["Condomínio médio",money(avg(cond)),"por mês","blue"],
     ["Garagem média",money(avg(gar)),"por mês","amber"],
@@ -1161,13 +1166,13 @@ function renderKPIs(rows){
     ["Arrecadação acumulada",money(total(ar)),"no período","green"]
   ];
   document.getElementById("kpis").innerHTML=cards.map(k=>`<div class="card kpi"><div class="label">${k[0]}</div><div class="value">${k[1]}</div><div class="meta"><span class="badge ${k[3]}">${k[2]}</span></div></div>`).join("");
-  document.getElementById("saldoBadge").textContent=latest?`Último: ${fmtMonth(latest[0])}`:"—";
-  document.getElementById("rowCount").textContent=`${rows.length} meses`;
+  document.getElementById("saldoBadge").textContent=rows.some(r=>r[1]!=null)?"Último válido: "+fmtMonth(rows.filter(r=>r[1]!=null).at(-1)[0]):"Saldo pendente";
+  document.getElementById("rowCount").textContent=`${rows.length} ${rows.length===1?"mês":"meses"}`;
 }
 function renderInsights(rows){
   if(!rows.length){document.getElementById("insights").innerHTML='<div class="insight"><b>Sem dados</b><span>Não há registros no filtro selecionado.</span></div>';return}
-  const saldo=rows.map(r=>num(r[1])), evo=rows.map(r=>r[6]==="-" ? 0 : num(r[6])), ar=rows.map(r=>num(r[4])), cond=rows.map(r=>num(r[2]));
-  const min=Math.min(...saldo), max=Math.max(...saldo), minM=rows[saldo.indexOf(min)][0], maxM=rows[saldo.indexOf(max)][0];
+  const valid=rows.filter(r=>r[1]!=null), changes=rows.filter(r=>r[6]!=="-"), saldo=valid.map(r=>r[1]), evo=changes.map(r=>r[6]), ar=rows.map(r=>num(r[4])), cond=rows.map(r=>num(r[2]));
+  const min=Math.min(...saldo), max=Math.max(...saldo), minM=valid[saldo.indexOf(min)]?.[0], maxM=valid[saldo.indexOf(max)]?.[0];
   const best=evo.reduce((a,v,i)=>v>a.v?{v,i}:a,{v:-Infinity,i:0}), worst=evo.reduce((a,v,i)=>v<a.v?{v,i}:a,{v:Infinity,i:0});
   const deficit=rows.filter(r=>num(r[4])<num(r[2])).length;
   const avgDiff=ar.reduce((s,v,i)=>s+(v-(cond[i]||0)),0)/ar.length;
@@ -1178,11 +1183,11 @@ function renderInsights(rows){
   const avgFund=fund.reduce((s,v)=>s+v,0)/fund.length;
   const avgGar=gar.reduce((s,v)=>s+v,0)/gar.length;
   const cards=[
-    ["Maior saldo positivo","Pico de "+money(max)+" em "+fmtMonth(maxM)+"."],
-    ["Maior saldo negativo","Mínimo de "+money(min)+" em "+fmtMonth(minM)+"."],
-    ["Maior evolução mensal",money(best.v)+" em "+fmtMonth(rows[best.i][0])+"."],
-    ["Maior queda mensal",money(worst.v)+" em "+fmtMonth(rows[worst.i][0])+"."],
-    ["Meses com arrecadação abaixo do condomínio",deficit+" de "+rows.length+" meses."],
+    ["Maior saldo",!valid.length?"Pendente":"Pico de "+money(max)+" em "+fmtMonth(maxM)+"."],
+    ["Menor saldo",!valid.length?"Pendente":"Mínimo de "+money(min)+" em "+fmtMonth(minM)+"."],
+    ["Maior evolução mensal",!changes.length?"—":money(best.v)+" em "+fmtMonth(changes[best.i][0])+"."],
+    ["Maior queda mensal",!changes.length?"—":money(worst.v)+" em "+fmtMonth(changes[worst.i][0])+"."],
+    ["Meses com arrecadação abaixo do condomínio",deficit+" de "+rows.length+(rows.length===1?" mês.":" meses.")],
     ["Arrecadação x condomínio","Diferença média mensal: "+money(avgDiff)+"."],
     ["Arrecadação total no período",money(totalAr)+"."],
     ["Condomínio total no período",money(totalCond)+"."],
@@ -1192,7 +1197,7 @@ function renderInsights(rows){
   document.getElementById("insights").innerHTML=cards.map(x=>`<div class="insight"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("");
 }
 function renderTable(rows){
-  document.querySelector("#mainTable tbody").innerHTML=rows.map(r=>`<tr><td>${fmtMonth(r[0])}</td><td class="${num(r[1])>=0?"pos":"neg"}">${money(r[1])}</td><td>${money(r[2])}</td><td>${money(r[3])}</td><td>${money(r[4])}</td><td>${money(r[5])}</td><td class="${num(r[6])>=0?"pos":"neg"}">${r[6]==="-"?"—":money(r[6])}</td></tr>`).join("");
+  document.querySelector("#mainTable tbody").innerHTML=rows.map(r=>`<tr><td>${fmtMonth(r[0])}</td><td class="${num(r[1])>=0?"pos":"neg"}">${r[1]==null?"Pendente":money(r[1])}</td><td>${money(r[2])}</td><td>${money(r[3])}</td><td>${money(r[4])}</td><td>${money(r[5])}</td><td class="${num(r[6])>=0?"pos":"neg"}">${r[6]==="-"?"—":money(r[6])}</td></tr>`).join("");
 }
 
 function expandedStats(rows, cols, labels, colors){
@@ -1203,7 +1208,7 @@ function expandedStats(rows, cols, labels, colors){
     const total=vals.reduce((a,b)=>a+b,0);
     const avg=total/vals.length;
     const min=Math.min(...vals), max=Math.max(...vals);
-    const minM=rows[vals.indexOf(min)][0], maxM=rows[vals.indexOf(max)][0];
+    const minM=rows[vals.indexOf(min)]?.[0], maxM=rows[vals.indexOf(max)][0];
     cards.push(`<div class="expanded-stat"><div class="expanded-stat-label"><span class="series-dot" style="background:${colors[j]};display:inline-block;margin-right:5px"></span>${esc(labels[j])}</div><div class="expanded-stat-value">${money(avg)}</div><div class="expanded-stat-note">média mensal · mín. ${money(min)} (${fmtMonth(minM)}) · máx. ${money(max)} (${fmtMonth(maxM)})</div></div>`);
     cards.push(`<div class="expanded-stat"><div class="expanded-stat-label">${esc(labels[j])} · acumulado</div><div class="expanded-stat-value">${money(total)}</div><div class="expanded-stat-note">${vals.length} registros no período</div></div>`);
   });
@@ -1345,7 +1350,9 @@ function expandedBarChart(rows, cols, labels, colors, alignCallouts=false){
   const W=Math.max(1460,rows.length*110),H=620,pl=102,pr=42,pt=58,pb=98;
   if(!rows.length) return '<div style="padding:50px;text-align:center;color:#667085">Sem dados no período</div>';
   const vals=cols.map(c=>rows.map(r=>num(r[c])));
-  const max=Math.max(1,...vals.flat()), groupW=(W-pl-pr)/rows.length;
+  const min=Math.min(0,...vals.flat()), max=Math.max(1,...vals.flat());
+  const barY=v=>pt+(H-pt-pb)*(max-v)/(max-min), zero=barY(0);
+  const groupW=(W-pl-pr)/rows.length;
   const barW=Math.max(14,Math.min(32,(groupW*.70)/cols.length));
   let s='';
   const lo=0, hi=max;
@@ -1354,11 +1361,12 @@ function expandedBarChart(rows, cols, labels, colors, alignCallouts=false){
     s+='<line x1="'+pl+'" y1="'+yy+'" x2="'+(W-pr)+'" y2="'+yy+'" stroke="#edf0f4"/>';
   }
 
+  if(min<0) s+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+zero+'" y2="'+zero+'" stroke="#64748b"/>';
   rows.forEach((r,i)=>{
     cols.forEach((c,j)=>{
-      const v=num(r[c]), h=(H-pt-pb)*v/max;
+      const v=num(r[c]), h=Math.abs(barY(v)-zero);
       const x=pl+i*groupW+(groupW-cols.length*barW)/2+j*barW;
-      const y=H-pb-h, bw=Math.max(9,barW-4);
+      const y=Math.min(zero,barY(v)), bw=Math.max(9,barW-4);
       s+='<rect x="'+x+'" y="'+y+'" width="'+bw+'" height="'+h+'" rx="5" fill="'+colors[j]+'" data-tooltip-bar data-i="'+i+'" data-si="'+j+'"><title>'+fmtMonth(r[0])+' · '+labels[j]+': '+money(v)+'</title></rect>';
     });
   });
@@ -1369,9 +1377,9 @@ function expandedBarChart(rows, cols, labels, colors, alignCallouts=false){
   rows.forEach((r,i)=>{
     if(i%labelStep!==0) return;
     cols.forEach((c,j)=>{
-      const v=num(r[c]), h=(H-pt-pb)*v/max;
+      const v=num(r[c]), h=Math.abs(barY(v)-zero);
       const x=pl+i*groupW+(groupW-cols.length*barW)/2+j*barW;
-      const y=H-pb-h, bw=Math.max(9,barW-4), cx=x+bw/2;
+      const y=barY(v), bw=Math.max(9,barW-4), cx=x+bw/2;
       const text=money(v);
       const pos=expandedVerticalLabelPlacement(cx,y,text,{left:pl+2,right:W-pr-2,top:pt+2,bottom:H-pb-2},"above",used);
       used.push(pos);
@@ -1400,11 +1408,11 @@ function openChartModal(chartId,title){
   let rows=[],cols=[],labels=[],colors=[],chartHtml='';
   if(chartId==="saldoChart"){
     rows=filtered(withSaldoEvolution(state.data.main));
-    cols=[6]; labels=["Saldo devedor acumulado"]; colors=["#2563eb"];
+    cols=[6]; labels=["Saldo de fechamento"]; colors=["#2563eb"];
     const saldoPointLabels=rows.map((r,i)=>[
-      String(r[0])>="2026-07" && i<rows.length-1 ? num(r[1]) : num(r[6])
+      num(r[6])
     ]);
-    chartHtml=expandedLineChart(rows,cols,labels,colors,4.5,saldoPointLabels);
+    chartHtml=rows.length?expandedLineChart(rows,cols,labels,colors,4.5,saldoPointLabels):"Saldo pendente";
   }else if(chartId==="receitaChart"){ rows=filtered(state.data.main); cols=[4,2]; labels=["Arrecadação","Condomínio"]; colors=["#16a34a","#64748b"]; chartHtml=expandedLineChart(rows,cols,labels,colors);
   }else if(chartId==="fundoChart"){ rows=filtered(state.data.main); cols=[3,5]; labels=["Fundo reserva","Garagem"]; colors=["#7c3aed","#d97706"]; chartHtml=expandedLineChart(rows,cols,labels,colors);
   }else if(chartId==="utilitiesChart"){ rows=filtered(state.data.utilities); cols=[1,2]; labels=["Águas do Rio","Light"]; colors=["#0ea5e9","#f59e0b"]; chartHtml=expandedBarChart(rows,cols,labels,colors);
@@ -1430,7 +1438,7 @@ function openChartModal(chartId,title){
     const base=filtered(state.data.main || []);
     rows=base.map(r=>{
       const [y,m]=String(r[0]).split("-").map(Number);
-      const previsto=(y<2026 || (y===2026 && m<=6))?99000:98250;
+      const previsto=expectedRevenueForMonth(r[0]);
       const condominio=num(r[2]);
       return [r[0],previsto,condominio,previsto-condominio];
     });
@@ -1576,11 +1584,10 @@ function bindChartClicks(){
 function renderChartSummary(containerId, rows, series, title, extraClass=""){
   const box=document.getElementById(containerId);
   if(!box)return;
-  if(!rows || !rows.length){ box.innerHTML=""; return; }
+  if(!rows || !rows.length){ box.textContent=containerId==="saldoSummary"?"Saldo pendente":""; return; }
 
   if(extraClass.includes("saldo-devedor-summary")){
-    // Saldo atual soma somente a coluna "Saldo devedor" dentro do período filtrado.
-    const saldoAtual=rows.reduce((sum,r)=>sum+num(r[1]),0);
+    const saldoAtual=closingBalance(filtered(state.data.main).at(-1));
     const classe=saldoAtual>=0?"positivo":"negativo";
     const status=saldoAtual>=0?"positivo":"negativo";
     // Os demais indicadores acompanham os valores acumulados exibidos no gráfico.
@@ -1594,12 +1601,12 @@ function renderChartSummary(containerId, rows, series, title, extraClass=""){
         '<div class="chart-summary-card saldo-summary-card">'+
           '<div class="saldo-atual-summary">'+
             '<div class="saldo-atual-summary-label">Saldo atual</div>'+
-            '<div class="saldo-atual-summary-value">'+money(saldoAtual)+'</div>'+
+            '<div class="saldo-atual-summary-value">'+(saldoAtual==null?'Pendente':money(saldoAtual))+'</div>'+
           '</div>'+
           '<div class="chart-summary-stat"><span>Média mensal</span><b>'+money(avg)+'</b></div>'+
           '<div class="chart-summary-stat"><span>Maior valor</span><b>'+money(max)+'</b></div>'+
           '<div class="chart-summary-stat"><span>Menor valor</span><b>'+money(min)+'</b></div>'+
-          '<div class="chart-summary-stat"><span>Último mês</span><b>'+money(last)+'</b></div>'+
+          '<div class="chart-summary-stat"><span>Último válido · '+fmtMonth(rows.at(-1)[0])+'</span><b>'+money(last)+'</b></div>'+
 
         '</div>'+
       '</div>';
@@ -1747,12 +1754,12 @@ function renderChartPeriodLabels(){
     .forEach(id=>setChartPeriodLabel(id,state.start,state.end));
 }
 function render(){
-  const rows=filtered(state.data.main);
+  const rows=filtered(balanceRows(state.data.main));
   renderKPIs(rows);renderInsights(rows);renderTable(rows);
 
   const saldoEvolutionRows=filtered(withSaldoEvolution(state.data.main));
-  lineChart("saldoChart",saldoEvolutionRows,[6],["Saldo devedor acumulado"],["#2563eb"]);
-  renderChartSummary("saldoSummary",saldoEvolutionRows,[{col:6,label:"Saldo devedor acumulado",color:"#2563eb"}],"","saldo-devedor-summary");
+  lineChart("saldoChart",saldoEvolutionRows,[6],["Saldo de fechamento"],["#2563eb"]);
+  renderChartSummary("saldoSummary",saldoEvolutionRows,[{col:6,label:"Saldo de fechamento",color:"#2563eb"}],"","saldo-devedor-summary");
 
   lineChart("receitaChart",rows,[4,2],["Arrecadação","Condomínio"],["#16a34a","#64748b"]);
   renderChartSummary("receitaSummary",rows,[
@@ -1818,7 +1825,7 @@ function recalcMainDerivedFields(){
     const cond=num(normalizeEditorNumber(row[2]||"0"));
     const garagem=num(normalizeEditorNumber(row[5]||"0"));
     row[4]=String(cond+garagem);
-    if(i===0) row[6]="-";
+    if(!i || closingBalance(row)==null || closingBalance(rows[i-1])==null) row[6]="-";
     else {
       const atual=num(normalizeEditorNumber(row[1]||"0"));
       const anterior=num(normalizeEditorNumber(rows[i-1][1]||"0"));
@@ -1830,17 +1837,28 @@ function normalizeEditorNumber(value){
   const raw=String(value ?? "").trim();
   if(raw==="") return "";
   if(raw==="-" || raw==="−") return "-";
-  let s=raw.replace(/\s/g,"");
-  if(s.includes(",") && s.includes(".")) s=s.replace(/\./g,"").replace(",",".");
-  else if(s.includes(",")) s=s.replace(",",".");
-  const n=Number(s);
-  return Number.isFinite(n) ? String(n) : raw;
+  let s=raw.replace(/^R\$\s*/,"").replace(/^−/,"-");
+  if(/^-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(s) && s.includes(",")) s=s.replace(/\./g,"");
+  if(!/^-?\d+(?:,\d{1,2}|\.\d+)?$/.test(s)) return raw;
+  const n=Number(s.replace(",","."));
+  return Number.isFinite(n)?String(n):raw;
 }
 function formatEditorNumber(value){
   const normalized=normalizeEditorNumber(value);
   if(normalized==="" || normalized==="-" || normalized==="−") return normalized;
   const n=Number(normalized);
   return Number.isFinite(n) ? n.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}) : String(value ?? "");
+}
+function validateEditor(){
+  for(const input of document.querySelectorAll('#editorBody input[inputmode="decimal"]:not([readonly])')){
+    const v=input.value.trim();
+    if(!v) continue;
+
+    if(!/^(?:R\$\s*)?[-−]?(?:\d+(?:[.,]\d{1,2})?|\d{1,3}(?:\.\d{3})+,\d{1,2})$/.test(v)||!Number.isFinite(Number(normalizeEditorNumber(v)))){
+      input.focus();input.select();toast("Confira o valor destacado. Use 1.234,56 ou deixe o saldo pendente em branco.");return false;
+    }
+  }
+  return true;
 }
 function editorInputType(type){ return type==="number" ? "text" : type; }
 const defs={
@@ -1858,7 +1876,8 @@ function syncEditorStateFromInputs(){
   const rows=state.data[state.editorTab] || [];
   document.querySelectorAll("#editorBody .edit-table input[data-r][data-c]").forEach(inp=>{
     const r=Number(inp.dataset.r), col=Number(inp.dataset.c);
-    if(Number.isInteger(r) && Number.isInteger(col) && rows[r]) rows[r][col]=d.types[col]==="number" ? normalizeEditorNumber(inp.value) : inp.value;
+    if(state.editorTab==="main" && col===1 && !inp.value && closingBalance(rows[r])==null) return;
+    if(!inp.readOnly && Number.isInteger(r) && Number.isInteger(col) && rows[r]) rows[r][col]=d.types[col]==="number" ? normalizeEditorNumber(inp.value) : inp.value;
   });
 }
 function renderEditor(){
@@ -1880,10 +1899,11 @@ function renderEditor(){
     const autoInad=state.editorTab==="inadimplencia"&&j===1;
     let value=v;
     if(autoArrec) value=formatEditorNumber(num(normalizeEditorNumber(r[2]))+num(normalizeEditorNumber(r[5])));
-    else if(autoEvol) value=i===0?"—":formatEditorNumber(num(normalizeEditorNumber(rows[i][1]))-num(normalizeEditorNumber(rows[i-1][1])));
+    else if(autoEvol) value=!i||closingBalance(r)==null||closingBalance(rows[i-1])==null?"—":formatEditorNumber(num(normalizeEditorNumber(rows[i][1]))-num(normalizeEditorNumber(rows[i-1][1])));
+    else if(state.editorTab==="main" && j===1 && closingBalance(r)==null) value="";
     else if(autoInad) value=formatEditorNumber(v);
     else if(d.types[j]==="number") value=formatEditorNumber(v);
-    return `<td><input data-r="${i}" data-c="${j}" type="${editorInputType(d.types[j])}" inputmode="${d.types[j]==="number"?"decimal":"text"}" value="${esc(value)}"${(autoArrec||autoEvol||autoInad)?" readonly aria-readonly=\"true\"":""}></td>`;
+    return `<td><input data-r="${i}" data-c="${j}" ${state.editorTab==="main"&&j===1?'placeholder="Pendente"':""} type="${editorInputType(d.types[j])}" inputmode="${d.types[j]==="number"?"decimal":"text"}" value="${esc(value)}"${(autoArrec||autoEvol||autoInad)?" readonly aria-readonly=\"true\"":""}></td>`;
   }).join("")}${state.editorTab==="inadimplencia"?"":"<td><button type=\"button\" class=\"btn danger small-delete\" data-del=\""+i+"\" style=\"padding:7px 9px\">Excluir</button></td>"}</tr>`).join("");
 
   const latestInad=state.editorTab==="inadimplencia" ? rows[rows.length-1] : null;
@@ -1918,12 +1938,13 @@ function renderEditor(){
   }
 
   document.getElementById("addRow")?.addEventListener("click",()=>{
+    if(!validateEditor())return;
     const arr=d.headers.map((_,j)=>{
       const value=document.getElementById("new_"+j)?.value ?? "";
       return d.types[j]==="number" ? normalizeEditorNumber(value) : String(value).trim();
     });
     if(!/^\d{4}-\d{2}$/.test(arr[0])){toast("Use o mês no formato AAAA-MM.");return}
-    arr.forEach((v,j)=>{if(j>0 && v==="")arr[j]="0"});
+    arr.forEach((v,j)=>{if(j>0 && !(state.editorTab==="main"&&j===1) && v==="")arr[j]="0"});
     if(state.editorTab==="main") {
       arr[4]=String(num(arr[2])+num(arr[5]));
       arr[6]="-";
@@ -1955,6 +1976,7 @@ function renderEditor(){
       const r=Number(inp.dataset.r), col=Number(inp.dataset.c);
       if(!state.data[state.editorTab][r] || (state.editorTab==="main" && (col===4 || col===6))) return;
       const dtypes=defs[state.editorTab].types;
+      if(dtypes[col]==="number" && !validateEditor())return;
       state.data[state.editorTab][r][col]=dtypes[col]==="number" ? normalizeEditorNumber(inp.value) : inp.value;
       if(state.editorTab==="main"){
         recalcMainDerivedFields();
@@ -2266,6 +2288,7 @@ document.getElementById("saveData").addEventListener("click",async(e)=>{
   const d=defs[state.editorTab];
   const rows=state.data[state.editorTab] || [];
 
+  if(!validateEditor())return;
   // Primeiro consolida tudo que estiver digitado na tabela.
   syncEditorStateFromInputs();
 
@@ -2280,7 +2303,7 @@ document.getElementById("saveData").addEventListener("click",async(e)=>{
       toast("Use o mês no formato AAAA-MM.");
       return;
     }
-    arr.forEach((v,j)=>{if(j>0 && String(v).trim()==="")arr[j]="0"});
+    arr.forEach((v,j)=>{if(j>0 && !(state.editorTab==="main"&&j===1) && String(v).trim()==="")arr[j]="0"});
     const existing=rows.findIndex(r=>String(r[0])===arr[0]);
     if(existing>=0) rows[existing]=arr;
     else rows.push(arr);
