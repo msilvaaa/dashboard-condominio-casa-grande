@@ -623,10 +623,30 @@ html.dark .chart-area svg text{fill:#cbd5e1}
 html.dark .chart-area svg line{stroke:#475569}
 @media(max-width:460px){.readValues>div{padding:8px}.readValues b{font-size:14px}.readNav button{padding:5px 8px}}
 @media print{.readNav button{display:none}.readValues>div{break-inside:avoid}}
+</style><style>
+#monthlyRead .card{cursor:zoom-in}
+#monthlyRead h2{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#monthlyRead button{font-size:13px;font-weight:650;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--panel)}
+#monthlyRead .card:hover button{border-color:#3976ed}
+@media print{#monthlyRead button{display:none}}
+</style>
+<style id="monthlyDetailStyle">
+.monthlyDetail{font-variant-numeric:tabular-nums;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.monthlyDetail .monthLine{display:grid;grid-template-columns:80px 1fr 165px;align-items:center;gap:16px;min-height:48px;font-size:17px;break-inside:avoid}
+.monthlyDetail strong{text-align:right}
+.monthlyDetail i{position:relative;height:20px;border-radius:5px;background:var(--line,#e7ecf2)}
+.monthlyDetail i b{position:absolute;top:0;height:100%;border-radius:4px}
+.monthlyDetail i em{position:absolute;top:-4px;height:28px;width:2px;background:var(--text,#172033);transform:translateX(-1px)}
+.monthlyDetail footer{border-top:1px solid #94a3b8;padding:14px 0;font-weight:600}
+@media(max-width:600px){.monthlyDetail .monthLine{grid-template-columns:1fr auto;gap:5px;font-size:14px;margin-bottom:14px}.monthlyDetail i{grid-row:2;grid-column:1/-1;height:14px}.monthlyDetail i em{height:22px}}
+@media print{.monthlyDetail .monthLine{min-height:23px;font-size:12px}.monthlyDetail i{height:10px}.monthlyDetail i em{height:18px}}
 </style></head>
 <body>
-<div class="wrap">
-  <div id="syncStatus" role="status" style="text-align:center;font-size:13px;color:var(--text);line-height:1.45;text-wrap:balance;margin-bottom:14px;font-variant-numeric:tabular-nums">Sincronizando dados financeiros…</div>
+<div class="wrap" style="padding-top:6px">
+  <div role="status" style="text-align:center;font-size:13px;color:var(--text);line-height:1.5;text-wrap:balance;margin-bottom:12px;font-variant-numeric:tabular-nums">
+    <div id="syncStatus">Sincronizando dados financeiros…</div>
+    <div id="lastWrite" style="font-weight:600"></div>
+  </div>
   <div class="top">
     <div>
       <div class="eyebrow">Análise financeira</div>
@@ -883,7 +903,11 @@ async function loadCloudData(){
     return {ok:false,reason:"error",error};
   }
 }
-function showSyncTime(){
+function showSyncTime(updatedAt){
+  const saved=updatedAt?new Date(updatedAt):null;
+  document.getElementById("lastWrite").textContent=saved && Number.isFinite(saved.getTime())
+    ?"Última atualização dos dados em "+saved.toLocaleString("pt-BR")
+    :"Data da última atualização indisponível";
   document.getElementById("syncStatus").textContent="Dados financeiros sincronizados em "+new Date().toLocaleString("pt-BR");
 }
 async function persist(){
@@ -901,7 +925,7 @@ async function persist(){
       if(response.status===404) return {ok:false,reason:"not_configured"};
       throw new Error(payload?.error || "HTTP "+response.status);
     }
-    showSyncTime();
+    showSyncTime(payload.updated_at);
     return {ok:true,updated_at:payload.updated_at};
   }catch(error){
     console.error("Neon save error:",error);
@@ -923,7 +947,7 @@ async function refreshCloudData({silent=false} = {}){
       syncInitialPeriod();
       fillPeriodSelectors();
       render();
-      showSyncTime();
+      showSyncTime(result.updated_at);
     }else if(!document.getElementById("editorModal")?.classList.contains("open")){
       document.getElementById("syncStatus").textContent="Dados locais · Sincronização pendente";
     }
@@ -1435,7 +1459,9 @@ function openChartModal(chartId,title){
   const host=document.getElementById("chartModalChart");
   if(!modal||!host) return;
   let rows=[],cols=[],labels=[],colors=[],chartHtml='';
-  if(chartId==="saldoChart"){
+  if(chartId==="monthlyBalance" || chartId==="monthlyIncome"){
+    chartHtml=monthlyRead(filtered(balanceRows(state.data.main)),chartId);
+  }else if(chartId==="saldoChart"){
     rows=filtered(withSaldoEvolution(state.data.main));
     cols=[6]; labels=["Saldo de fechamento"]; colors=["#2563eb"];
     const saldoPointLabels=rows.map((r,i)=>[
@@ -1488,6 +1514,7 @@ function openChartModal(chartId,title){
   document.getElementById("chartModalSub").style.fontWeight="400";
   document.getElementById("chartModalSub").style.color="";
   host.innerHTML=chartHtml;
+  host.scrollTop=0;modal.querySelector(".chart-modal-box").scrollTop=0;
   // Tooltip exclusivo do gráfico ampliado; mantém o padrão visual e o posicionamento da página principal.
   const expandedSvg=host.querySelector(".expanded-chart-inner svg");
   const expandedTip=host.querySelector("#expandedChartTip");
@@ -1577,7 +1604,7 @@ html.dark .value-cell{color:#172033!important}
 <div class="report">
 <h1>${esc(title)}</h1>
 <div class="sub">${esc(sub)}</div>
-<div class="chart">${host.innerHTML}</div>
+<style>${document.getElementById("monthlyDetailStyle").textContent}</style><div class="chart">${host.innerHTML}</div>
 </div>
 <script>
 window.addEventListener("load",()=>setTimeout(()=>window.print(),250));
@@ -1783,9 +1810,9 @@ function renderChartPeriodLabels(){
   ["saldoChart","receitaChart","fundoChart","utilitiesChart","internetGasChart","postalChart","homeroChart","rendimentosChart","inadimplenciaChart"]
     .forEach(id=>setChartPeriodLabel(id,state.start,state.end));
 }
-function monthlyRead(rows){
+function monthlyRead(rows,expanded=""){
   const target=document.getElementById("monthlyRead");
-  const recent=rows.slice(-6);
+  const recent=expanded?rows:rows.slice(-6);
   if(!recent.length){target.replaceChildren();return}
   const index=m=>Number(m.slice(0,4))*12+Number(m.slice(5));
   const lookup=new Map(state.data.main.map(r=>[index(r[0]),r]));
@@ -1810,8 +1837,20 @@ function monthlyRead(rows){
   if(last.pending)note=last.month+" · Fechamento pendente. "+(valid?note:"");
   let diff=last.amount==null||last.prior==null?null:Math.round((last.amount-last.prior)*100)/100;
   const detail=last.month+" · "+(diff==null?"Sem dados para comparar com o mês anterior.":diff===0?"Mesma arrecadação do mês anterior.":money(Math.abs(diff))+(diff>0?" a mais":" a menos")+" que no mês anterior"+(last.prior>0?" ("+(diff>0?"+":"")+(diff/last.prior).toLocaleString("pt-BR",{style:"percent",maximumFractionDigits:1})+")":"")+".");
+  if(expanded){
+    const balance=expanded==="monthlyBalance";
+    return '<div class="monthlyDetail"><p>'+(balance?"← Piora · Melhora → em relação ao mês anterior":"Barra azul = mês indicado · Traço = mês anterior")+'</p>'+(balance?changes:amounts)+'<footer>'+(balance?note:detail)+'</footer></div>';
+  }
   const prefix=rows.length>6?"Últimos 6 meses do filtro · ":"";
   target.innerHTML=card("Variação mensal do saldo",prefix+"← Piora &nbsp; · &nbsp; Melhora →",changes,note)+card("Arrecadação mensal",prefix+"Barra azul = mês indicado &nbsp; · &nbsp; Traço = mês anterior",amounts,detail);
+  Array.from(target.children).forEach((panel,i)=>{
+    const heading=panel.querySelector("h2"), title=heading.textContent;
+    const btn=document.createElement("button");
+    btn.type="button";btn.textContent="Ampliar";btn.setAttribute("aria-label","Ampliar "+title);
+    btn.setAttribute("aria-haspopup","dialog");
+    heading.append(btn);
+    panel.onclick=()=>openChartModal(i?"monthlyIncome":"monthlyBalance",title);
+  });
 }
 function render(){
   const rows=filtered(balanceRows(state.data.main));
