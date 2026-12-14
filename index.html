@@ -593,6 +593,7 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
 </head>
 <body>
 <div class="wrap">
+  <div id="syncStatus" role="status" style="text-align:center;font-size:13px;color:var(--text);line-height:1.45;text-wrap:balance;margin-bottom:14px;font-variant-numeric:tabular-nums">Sincronizando dados financeiros…</div>
   <div class="top">
     <div>
       <div class="eyebrow">Análise financeira</div>
@@ -848,6 +849,9 @@ async function loadCloudData(){
     return {ok:false,reason:"error",error};
   }
 }
+function showSyncTime(){
+  document.getElementById("syncStatus").textContent="Dados financeiros sincronizados em "+new Date().toLocaleString("pt-BR");
+}
 async function persist(){
   persistLocal();
   try{
@@ -863,6 +867,7 @@ async function persist(){
       if(response.status===404) return {ok:false,reason:"not_configured"};
       throw new Error(payload?.error || "HTTP "+response.status);
     }
+    showSyncTime();
     return {ok:true,updated_at:payload.updated_at};
   }catch(error){
     console.error("Neon save error:",error);
@@ -880,12 +885,13 @@ async function refreshCloudData({silent=false} = {}){
   try{
     const result=await loadCloudData();
     if(result.ok && !result.empty){
-      const changed=!!(result.updated_at && result.updated_at!==lastCloudUpdatedAt);
       lastCloudUpdatedAt=result.updated_at||lastCloudUpdatedAt;
       syncInitialPeriod();
       fillPeriodSelectors();
       render();
-      if(!silent && changed) toast("Dados atualizados da nuvem.");
+      showSyncTime();
+    }else if(!document.getElementById("editorModal")?.classList.contains("open")){
+      document.getElementById("syncStatus").textContent="Dados locais · Sincronização pendente";
     }
     return result;
   }finally{
@@ -909,7 +915,7 @@ function startCloudAutoRefresh(){
 async function bootCloudSync(){
   const result=await refreshCloudData();
   if(result.ok && !result.empty){
-    toast("Dados sincronizados com o Neon.");
+    // O horário já aparece no topo do painel.
   }else if(result.ok && result.empty){
     toast("Neon conectado. Os dados serão enviados ao salvar pela primeira vez.");
   }else{
