@@ -669,8 +669,8 @@ html.dark .chart-area svg line{stroke:#475569}
             </label>
           </div>
           <div class="period-quick">
-            <button type="button" class="period-quick-btn active" data-range="all">Todos</button>
-            <button type="button" class="period-quick-btn" data-range="12">12 meses</button>
+            <button type="button" class="period-quick-btn" data-range="all">Todos</button>
+            <button type="button" class="period-quick-btn active" data-range="12">12 meses</button>
             <button type="button" class="period-quick-btn" data-range="6">6 meses</button>
           </div>
         </div>
@@ -860,19 +860,12 @@ async function neonGetSession(){
 const state = {data: loadData(), start: "2025-01", end: "2026-08", editorTab: "main"};
 let periodTouchedByUser=false;
 function syncInitialPeriod(){
-  // Ao abrir o painel, considerar apenas meses já encerrados.
-  // O início continua no primeiro mês do histórico; o fim usa o mês anterior,
-  // ou o mês mais recente disponível até essa data quando houver lacunas.
   if(periodTouchedByUser) return;
   const months=allDataMonths();
   if(!months.length) return;
-  if(!months.includes(state.start)) state.start=months[0];
-  const previousMonth=new Date();
-  previousMonth.setDate(1);
-  previousMonth.setMonth(previousMonth.getMonth()-1);
-  const target=previousMonth.getFullYear()+"-"+String(previousMonth.getMonth()+1).padStart(2,"0");
-  const latestClosedMonth=months.filter(month=>month<=target).at(-1);
-  state.end=latestClosedMonth || months[months.length-1];
+  state.end=months.at(-1);
+  state.start=rangeStart(months,state.end,12);
+  document.querySelectorAll(".period-quick-btn").forEach(b=>b.classList.toggle("active",b.dataset.range==="12"));
 }
 syncInitialPeriod();
 
@@ -2146,6 +2139,11 @@ function applyPeriod(){
   }
   render();
 }
+function rangeStart(months,end,count){
+  const [y,m]=end.split("-").map(Number);
+  const target=new Date(Date.UTC(y,m-count,1)).toISOString().slice(0,7);
+  return months.find(v=>v>=target)||months[0];
+}
 function setQuickRange(type){
   periodTouchedByUser=true;
   const months=allDataMonths();
@@ -2153,12 +2151,7 @@ function setQuickRange(type){
   const end=months.at(-1);
   if(type==="all"){ state.start=months[0]; state.end=end; }
   else{
-    const count=Number(type);
-    const [y,m]=end.split("-").map(Number);
-    const d=new Date(Date.UTC(y,m-1,1));
-    d.setUTCMonth(d.getUTCMonth()-(count-1));
-    const target=d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0");
-    state.start=months.find(v=>v>=target)||months[0];
+    state.start=rangeStart(months,end,Number(type));
     state.end=end;
   }
   document.getElementById("startMonth").value=state.start;
@@ -2459,7 +2452,15 @@ function closeTransientWindowsOnReturn(){
   if(chart) chart.innerHTML="";
   document.body.style.overflow="";
 }
-window.addEventListener("pageshow",closeTransientWindowsOnReturn);
+window.addEventListener("pageshow",event=>{
+  closeTransientWindowsOnReturn();
+  if(event.persisted){
+    periodTouchedByUser=false;
+    syncInitialPeriod();
+    fillPeriodSelectors();
+    render();
+  }
+});
 window.addEventListener("popstate",closeTransientWindowsOnReturn);
 </script>
 </body>
