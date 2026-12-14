@@ -603,6 +603,26 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
 #monthlyRead footer{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;line-height:1.5}
 @media(max-width:900px){#monthlyRead{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){#monthlyRead .card{padding:14px}#monthlyRead .monthLine{grid-template-columns:46px 1fr 110px;gap:5px;font-size:12px}}
+</style><style>
+.readout{margin:12px 0 4px;color:var(--text);font-size:13px;font-variant-numeric:tabular-nums}
+.readNav,.readValues{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.readNav{justify-content:space-between;margin-bottom:8px}
+.readNav button,.readNav select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:9px;min-height:36px;font:inherit;font-weight:650;padding:5px 10px;width:auto;cursor:pointer}
+.readNav button:disabled{opacity:.38;cursor:default}
+.readNav button:hover:not(:disabled){border-color:#3976ed}
+.readNav span{display:flex;gap:4px}
+.readValues{align-items:stretch}
+.readValues>div{flex:1 1 122px;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
+.readValues b{font-size:16px;display:block;margin:5px 0}
+.readValues small{font-size:12px;color:var(--muted)}
+.readValues i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.readout+.chart-wrap{margin-top:6px}
+.card:has(.readout)>.legend{display:none}
+.chart-area svg [data-active]{stroke:var(--text);stroke-width:1.7}
+html.dark .chart-area svg text{fill:#cbd5e1}
+html.dark .chart-area svg line{stroke:#475569}
+@media(max-width:460px){.readValues>div{padding:8px}.readValues b{font-size:14px}.readNav button{padding:5px 8px}}
+@media print{.readNav button{display:none}.readValues>div{break-inside:avoid}}
 </style></head>
 <body>
 <div class="wrap">
@@ -611,7 +631,7 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
     <div>
       <div class="eyebrow">Análise financeira</div>
       <div class="dashboard-title-row"><h1>Condomínio Casa Grande</h1><a class="btn primary convention-btn" href="/documento.html?arquivo=convencao" title="Abrir a Convenção do Condomínio Casa Grande">Baixar Convenção 1979</a></div>
-      <div class="sub">Acompanhe de forma clara a evolução financeira do condomínio, incluindo saldo, arrecadação, despesas, garagem, fundo de reserva e demais gastos. Os gráficos destacam os maiores e menores valores, e você pode passar o mouse sobre os pontos ou barras para consultar os valores exatos.</div>
+      <div class="sub">Acompanhe de forma clara a evolução financeira do condomínio, incluindo saldo, arrecadação, despesas, garagem, fundo de reserva e demais gastos. Escolha um mês em cada gráfico para ver os valores e a variação mensal. Toque no gráfico para ampliar.</div>
     </div>
     <div class="controls">
       <div class="period-stack">
@@ -655,7 +675,7 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
       
     </section>
     <section class="card">
-      <div class="title-row"><div><div class="title">Arrecadação × despesas</div><div class="tiny">Comparação mensal</div></div></div>
+      <div class="title-row"><div><div class="title">Arrecadação × condomínio</div><div class="tiny">Comparação mensal</div></div></div>
       <div class="chart-wrap chart-area"><div id="receitaTip" class="chart-tooltip"></div><svg id="receitaChart" viewBox="0 0 920 350" aria-label="Gráfico de arrecadação e condomínio"></svg></div><div id="receitaSummary" class="chart-summary"></div>
       <div class="legend"><span><i class="dot" style="background:#16a34a"></i>Arrecadação</span><span><i class="dot" style="background:#64748b"></i>Condomínio</span></div>
     </section>
@@ -675,7 +695,7 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
   
   <div class="grid layout-2" style="margin-top:16px">
     <section class="card">
-      <div class="title-row"><div><div class="title">Poupança Casa Grande</div><div class="tiny">Evolução mensal dos rendimentos da poupança no período selecionado</div></div></div>
+      <div class="title-row"><div><div class="title">Poupança Casa Grande</div><div class="tiny">Rendimento estimado pela diferença entre saldos mensais</div></div></div>
       <div class="chart-wrap chart-area"><div id="rendimentosTip" class="chart-tooltip"></div><svg id="rendimentosChart" viewBox="0 0 920 350" aria-label="Gráfico da Poupança Casa Grande"></svg></div>
       <div id="rendimentosSummary" class="chart-summary"></div>
       <div class="legend"><span><i class="dot" style="background:#16a34a"></i>Poupança</span><span><i class="dot" style="background:#2563eb"></i>Rendimentos</span></div>
@@ -1028,11 +1048,58 @@ function bindBarTooltips(svg, tip, rows, cols, labels){
   });
 }
 
+function hasAmount(v){return v!=null && String(v).trim()!=="" && Number.isFinite(Number(v))}
+let chartResize;
+window.addEventListener("resize",()=>{
+  clearTimeout(chartResize);
+  chartResize=setTimeout(()=>{if(document.querySelector(".readout"))render()},180);
+});
+function chartReadout(el,rows,cols,labels,colors){
+  const wrap=el.closest(".chart-area");
+  const old=document.getElementById(el.id+"Read");
+  const range=state.start+"/"+state.end;
+  const keep=old?.dataset.range===range && old.dataset.manual==="yes"?old.querySelector("select").value:null;
+  old?.remove();
+  if(!rows.length)return;
+  const box=document.createElement("div");
+  box.className="readout";box.id=el.id+"Read";box.dataset.range=range;
+  const title=wrap.closest("section").querySelector(".title").textContent;
+  box.innerHTML='<div class="readNav"><span><button type="button" aria-label="Mês anterior">‹</button><select aria-label="'+esc(title)+'"></select><button type="button" aria-label="Próximo mês">›</button></span><button type="button">Ampliar</button></div><div class="readValues" aria-live="polite"></div>';
+  wrap.before(box);
+  const select=box.querySelector("select"),[prev,next,zoom]=box.querySelectorAll("button");
+  rows.forEach(r=>select.add(new Option(fmtMonth(r[0]),r[0])));
+  select.selectedIndex=rows.length-1;
+  if(keep && rows.some(r=>r[0]===keep)){select.value=keep;box.dataset.manual="yes"}
+  zoom.onclick=()=>openChartModal(el.id,title);
+  function draw(){
+    const i=select.selectedIndex,r=rows[i],prior=rows[i-1];
+    const index=m=>Number(m.slice(0,4))*12+Number(m.slice(5));
+    const compare=prior && index(r[0])-index(prior[0])===1;
+    prev.disabled=!i;next.disabled=i===rows.length-1;
+    const valid=v=>v!=null && String(v).trim()!=="" && Number.isFinite(Number(v));
+    box.lastElementChild.innerHTML=cols.map((c,j)=>{
+      const v=r[c],d=valid(v)&&compare&&valid(prior[c])?Math.round((Number(v)-Number(prior[c]))*100)/100:null;
+      const label=el.id==="inadimplenciaChart"&&j===2?"Previsto − condomínio":labels[j];
+      const note=d==null?"Sem comparação":(d===0?"Sem alteração":(d>0?"↑ ":"↓ ")+money(Math.abs(d)))+" vs. "+fmtMonth(prior[0]);
+      return '<div><i style="background:'+colors[j]+'"></i>'+esc(label)+'<b>'+(valid(v)?money(v):"Pendente")+'</b><small>'+esc(note)+'</small></div>';
+    }).join("");
+    el.querySelectorAll("[data-i]").forEach(node=>{
+      const active=Number(node.dataset.i)===i;
+      node.toggleAttribute("data-active",active);
+      if(node.tagName==="circle")node.setAttribute("r",active?5.5:3.1);
+    });
+  }
+  select.onchange=()=>{box.dataset.manual="yes";draw()};
+  prev.onclick=()=>{select.selectedIndex--;select.onchange()};
+  next.onclick=()=>{select.selectedIndex++;select.onchange()};
+  draw();
+}
 function lineChart(id, rows, cols, labels, colors, strokeWidth=3.5){
-  const el=document.getElementById(id), W=920,H=350,pl=74,pr=24,pt=36,pb=48;
+  const el=document.getElementById(id), W=Math.max(310,el.clientWidth),H=W<480?230:270,pl=83,pr=28,pt=18,pb=42;
+  el.setAttribute("viewBox","0 0 "+W+" "+H);
   // Keep month labels the same physical size even when SVG viewBoxes differ.
-  const monthFont=(10.5*W)/Math.max(1,el.clientWidth);
-  if(!rows.length){el.innerHTML='<text x="50%" y="50%" text-anchor="middle" fill="#667085">Sem dados no período</text>';return}
+  const monthFont=12;
+  if(!rows.length){document.getElementById(id+"Read")?.remove();el.innerHTML='<text x="50%" y="50%" text-anchor="middle" fill="#667085">Sem dados no período</text>';return}
   const series=cols.map(c=>rows.map(r=>num(r[c])));
   const all=series.flat();
   const min=Math.min(0,...all), max=Math.max(0,...all), pad=(max-min||1)*.14, lo=min-pad, hi=max+pad;
@@ -1061,54 +1128,26 @@ function lineChart(id, rows, cols, labels, colors, strokeWidth=3.5){
       </circle>`;
     });
 
-    // Only the global minimum and maximum receive persistent labels.
-    const minVal=Math.min(...arr), maxVal=Math.max(...arr);
-    const minIndex=arr.indexOf(minVal), maxIndex=arr.indexOf(maxVal);
-    const labelPoints=[
-      {i:maxIndex,v:maxVal,tag:"Máx."},
-      {i:minIndex,v:minVal,tag:"Mín."}
-    ];
-
-    labelPoints.forEach((p,idx)=>{
-      const cx=x(p.i), cy=y(p.v);
-      const isMax=p.tag==="Máx.";
-      const labelW=112, labelH=30;
-      // Keep labels inside chart and stagger them vertically when close to each other.
-      let bx=cx-labelW/2;
-      bx=Math.max(pl+4,Math.min(W-pr-labelW-4,bx));
-      let by=isMax?cy-labelH-16:cy+16;
-      if(Math.abs(maxIndex-minIndex)<=1 && idx===1) by=cy+30;
-      by=Math.max(4,Math.min(H-labelH-12,by));
-      const lx=Math.max(bx+10,Math.min(bx+labelW-10,cx));
-      const ly=isMax?by+labelH:by;
-
-      // Connector from data point to label, then clean label box.
-      s+=`<line x1="${cx}" y1="${cy}" x2="${lx}" y2="${ly}" stroke="${colors[si]}" stroke-width="1.5" opacity=".55"/>`;
-      s+=`<g>
-        <rect x="${bx}" y="${by}" width="${labelW}" height="${labelH}" rx="9" fill="#ffffff" stroke="${colors[si]}" stroke-width="1.2"/>
-        <text x="${bx+9}" y="${by+12}" font-size="9" font-weight="800" fill="${colors[si]}">${p.tag}</text>
-        <text x="${bx+9}" y="${by+23}" font-size="10.5" font-weight="800" fill="#172033">${compactMoney(p.v)}</text>
-      </g>`;
-    });
   });
-
-  const step=Math.max(1,Math.ceil(rows.length/8));
+  const step=Math.max(1,Math.ceil(rows.length/Math.max(2,Math.floor((W-pl-pr)/65))));
   for(let i=0;i<rows.length;i+=step)
     s+=`<text x="${x(i)}" y="${H-15}" text-anchor="middle" font-size="${monthFont.toFixed(2)}" fill="#667085">${fmtMonth(rows[i][0])}</text>`;
   el.innerHTML=s;
+  chartReadout(el,rows,cols,labels,colors);
   bindPointTooltips(el, tooltipForChart(id), rows, cols, labels);
 }
 function barChart(id, rows, cols, labels, colors, alignCallouts=false){
-  const el=document.getElementById(id), W=560,H=280,pl=52,pr=16,pt=34,pb=42;
+  const el=document.getElementById(id), W=Math.max(310,el.clientWidth),H=W<480?230:270,pl=83,pr=28,pt=18,pb=42;
+  el.setAttribute("viewBox","0 0 "+W+" "+H);
   // Match the rendered month-label size used by line charts.
-  const monthFont=(10.5*W)/Math.max(1,el.clientWidth);
-  if(!rows.length){el.innerHTML='<text x="50%" y="50%" text-anchor="middle" fill="#667085">Sem dados no período</text>';return}
+  const monthFont=12;
+  if(!rows.length){document.getElementById(id+"Read")?.remove();el.innerHTML='<text x="50%" y="50%" text-anchor="middle" fill="#667085">Sem dados no período</text>';return}
 
   const vals=cols.map(c=>rows.map(r=>num(r[c])));
   const min=Math.min(0,...vals.flat()), max=Math.max(1,...vals.flat());
   const barY=v=>pt+(H-pt-pb)*(max-v)/(max-min), zero=barY(0);
   const groupW=(W-pl-pr)/rows.length;
-  const barW=Math.max(5,Math.min(18,(groupW*.68)/cols.length));
+  const barW=Math.min(24,(groupW*.84)/cols.length);
   let s=`<line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#d7dde6"/>`;
 
   for(let g=0;g<=3;g++){
@@ -1121,56 +1160,24 @@ function barChart(id, rows, cols, labels, colors, alignCallouts=false){
   if(min<0) s+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+zero+'" y2="'+zero+'" stroke="#64748b"/>';
   rows.forEach((r,i)=>{
     cols.forEach((c,j)=>{
+      if(!hasAmount(r[c]))return;
       const v=num(r[c]), h=Math.abs(barY(v)-zero);
       const x=pl+i*groupW+(groupW-cols.length*barW)/2+j*barW;
       const y=Math.min(zero,barY(v));
-      const bw=Math.max(3,barW-2);
+      const bw=barW*.89;
       s+=`<rect data-tooltip-bar="1" data-i="${i}" data-si="${j}" x="${x}" y="${y}" width="${bw}" height="${h}" rx="3" fill="${colors[j]}">
         <title>${fmtMonth(r[0])} · ${labels[j]}: ${money(v)}</title>
       </rect>`;
     });
   });
 
-  // Persistent labels only for min/max of each series, using clean callouts.
-  cols.forEach((c,j)=>{
-    const arr=rows.map(r=>num(r[c]));
-    const minVal=Math.min(...arr), maxVal=Math.max(...arr);
-    const minIndex=arr.indexOf(minVal), maxIndex=arr.indexOf(maxVal);
-
-    [{i:maxIndex,v:maxVal,tag:"Máx."},{i:minIndex,v:minVal,tag:"Mín."}].forEach((p,idx)=>{
-      if(p.v===0 && p.tag==="Mín." && maxVal>0) return;
-      
-      const x=pl+p.i*groupW+(groupW-cols.length*barW)/2+j*barW;
-      const bw=Math.max(3,barW-2);
-      const cx=x+bw/2, y=barY(p.v);
-      // Use the same callout dimensions and typography as line charts.
-      const labelW=112,labelH=30;
-      let bx=cx-labelW/2;
-      bx=Math.max(pl+2,Math.min(W-pr-labelW-2,bx));
-      let by;
-      if(alignCallouts){
-        // Separate callouts by series so maxima/minima do not stack on top of each other.
-        by=p.tag==="Máx." ? 4+j*31 : H-labelH-8-j*31;
-      }else{
-        by=p.tag==="Máx." ? y-labelH-12 : y+10;
-      }
-      by=Math.max(4,Math.min(H-labelH-8,by));
-
-      s+=`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${p.tag==="Máx."?by+labelH:by}" stroke="${colors[j]}" stroke-width="1.2" opacity=".55"/>`;
-      s+=`<g>
-        <rect x="${bx}" y="${by}" width="${labelW}" height="${labelH}" rx="9" fill="#ffffff" stroke="${colors[j]}" stroke-width="1.2"/>
-        <text x="${bx+9}" y="${by+12}" font-size="9" font-weight="800" fill="${colors[j]}">${p.tag}</text>
-        <text x="${bx+9}" y="${by+23}" font-size="10.5" font-weight="800" fill="#172033">${compactMoney(p.v)}</text>
-      </g>`;
-    });
-  });
-
-  const step=Math.max(1,Math.ceil(rows.length/6));
+  const step=Math.max(1,Math.ceil(rows.length/Math.max(2,Math.floor((W-pl-pr)/65))));
   for(let i=0;i<rows.length;i+=step){
     const x=pl+i*groupW+groupW/2;
     s+=`<text x="${x}" y="${H-14}" text-anchor="middle" font-size="${monthFont.toFixed(2)}" fill="#667085">${fmtMonth(rows[i][0])}</text>`;
   }
   el.innerHTML=s;
+  chartReadout(el,rows,cols,labels,colors);
   bindBarTooltips(el, tooltipForChart(id), rows, cols, labels);
 }
 function renderKPIs(rows){
@@ -1242,7 +1249,7 @@ function buildExpandedTable(rows, cols, labels, colors){
   out+='</tr></thead><tbody>';
   cols.forEach((c,j)=>{
     out+='<tr><td><span class="series-label"><span class="series-dot" style="background:'+colors[j]+'"></span>'+esc(labels[j])+'</span></td>';
-    rows.forEach(r=>{ out+='<td class="value-cell">'+money(num(r[c]))+'</td>'; });
+    rows.forEach(r=>{ out+='<td class="value-cell">'+(hasAmount(r[c])?money(num(r[c])):'Pendente')+'</td>'; });
     out+='</tr>';
   });
   out+='</tbody></table></div></div>';
@@ -1384,6 +1391,7 @@ function expandedBarChart(rows, cols, labels, colors, alignCallouts=false){
   if(min<0) s+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+zero+'" y2="'+zero+'" stroke="#64748b"/>';
   rows.forEach((r,i)=>{
     cols.forEach((c,j)=>{
+      if(!hasAmount(r[c]))return;
       const v=num(r[c]), h=Math.abs(barY(v)-zero);
       const x=pl+i*groupW+(groupW-cols.length*barW)/2+j*barW;
       const y=Math.min(zero,barY(v)), bw=Math.max(9,barW-4);
@@ -1397,6 +1405,7 @@ function expandedBarChart(rows, cols, labels, colors, alignCallouts=false){
   rows.forEach((r,i)=>{
     if(i%labelStep!==0) return;
     cols.forEach((c,j)=>{
+      if(!hasAmount(r[c]))return;
       const v=num(r[c]), h=Math.abs(barY(v)-zero);
       const x=pl+i*groupW+(groupW-cols.length*barW)/2+j*barW;
       const y=barY(v), bw=Math.max(9,barW-4), cx=x+bw/2;
@@ -1452,7 +1461,7 @@ function openChartModal(chartId,title){
       return [r[0],r[0]==="2025-09"?0:num(r[1])-anterior];
     }));
     rows=pou.map(r=>[r[0],rendMap[r[0]] ?? 0,map[r[0]] ?? 0]);
-    cols=[1,2]; labels=["Rendimentos","Poupança"]; colors=["#2563eb","#16a34a"];
+    cols=[1,2]; labels=["Variação do saldo","Poupança"]; colors=["#2563eb","#16a34a"];
     chartHtml=expandedLineChart(rows,cols,labels,colors,2);
   }else if(chartId==="inadimplenciaChart"){
     const base=filtered(state.data.main || []);
@@ -1590,7 +1599,7 @@ function closeChartModal(e){
 }
 
 function bindChartClicks(){
-  const charts=[["saldoChart","Evolução do saldo devedor"],["receitaChart","Arrecadação × despesas"],["fundoChart","Fundo de reserva x Garagem"],["utilitiesChart","Águas do Rio × Light"],["internetGasChart","Internet × Gás Natural"],["postalChart","Despesas postais (correios)"],["homeroChart","Adiantamentos Síndico"],["rendimentosChart","Poupança Casa Grande"],["inadimplenciaChart","Inadimplência Casa Grande"]];
+  const charts=[["saldoChart","Evolução do saldo devedor"],["receitaChart","Arrecadação × condomínio"],["fundoChart","Fundo de reserva x Garagem"],["utilitiesChart","Águas do Rio × Light"],["internetGasChart","Internet × Gás Natural"],["postalChart","Despesas postais (correios)"],["homeroChart","Adiantamentos Síndico"],["rendimentosChart","Poupança Casa Grande"],["inadimplenciaChart","Inadimplência Casa Grande"]];
   charts.forEach(([id,title])=>{
     const chart=document.getElementById(id); if(!chart) return;
     const wrapper=chart.closest(".chart-area"); if(!wrapper) return;
@@ -1634,7 +1643,8 @@ function renderChartSummary(containerId, rows, series, title, extraClass=""){
   }
 
   const cards=series.map(item=>{
-    const values=rows.map(r=>num(r[item.col]));
+    const values=rows.filter(r=>hasAmount(r[item.col])).map(r=>num(r[item.col]));
+    if(!values.length)return '<div class="chart-summary-card">'+esc(item.label)+' · Pendente</div>';
     const avg=values.reduce((a,b)=>a+b,0)/values.length;
     const max=Math.max(...values), min=Math.min(...values), last=values.at(-1);
     const total=values.reduce((a,b)=>a+b,0);
@@ -1659,7 +1669,7 @@ function renderChartSummary(containerId, rows, series, title, extraClass=""){
       '<div class="chart-summary-stat"><span>Média mensal</span><b>'+money(avg)+'</b></div>'+
       '<div class="chart-summary-stat"><span>Maior valor</span><b>'+money(max)+'</b></div>'+
       '<div class="chart-summary-stat"><span>Menor valor</span><b>'+money(min)+'</b></div>'+
-      '<div class="chart-summary-stat"><span>Último mês</span><b>'+money(last)+'</b></div>'+
+      '<div class="chart-summary-stat"><span>Último mês</span><b>'+(hasAmount(rows.at(-1)[item.col])?money(last):"Pendente")+'</b></div>'+
       '<div class="chart-summary-stat"><span>Total</span><b>'+money(total)+'</b></div>'+
     '</div>';
   }).join("");
@@ -1856,10 +1866,10 @@ function render(){
     return [r[0],rendimento];
   }));
   const rendimentosChartRows=poupancaRows.map(r=>[r[0],rendimentoByMonth[r[0]] ?? 0,poupancaByMonth[r[0]] ?? 0]);
-  lineChart("rendimentosChart",rendimentosChartRows,[1,2],["Rendimentos","Poupança"],["#2563eb","#16a34a"]);
+  lineChart("rendimentosChart",rendimentosChartRows,[1,2],["Variação do saldo","Poupança"],["#2563eb","#16a34a"]);
   renderChartSummary("rendimentosSummary",rendimentosChartRows,[
     {col:2,label:"Poupança",color:"#16a34a"},
-    {col:1,label:"Rendimentos",color:"#2563eb"}
+    {col:1,label:"Variação do saldo",color:"#2563eb"}
   ],"Resumo","compact-two poupanca-summary");
 
   renderInadimplencia(rows); // Arrecadação prevista × executada × inadimplência
