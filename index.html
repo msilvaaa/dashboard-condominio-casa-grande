@@ -590,7 +590,20 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
     }
   }catch(e){}
 </script>
-</head>
+<style>
+#monthlyRead{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0;font-variant-numeric:tabular-nums;print-color-adjust:exact}
+#monthlyRead .card{min-width:0;padding:20px;break-inside:avoid}
+#monthlyRead h2{font-size:17px;margin:0 0 6px}
+#monthlyRead p{font-size:13px;line-height:1.5;margin:0 0 14px;color:var(--muted)}
+#monthlyRead .monthLine{display:grid;grid-template-columns:55px 1fr 125px;align-items:center;gap:10px;min-height:34px;font-size:13px}
+.monthLine strong{text-align:right;font-weight:650}
+.monthLine i{position:relative;height:12px;border-radius:4px;background:var(--line)}
+.monthLine i b{position:absolute;top:0;height:100%;border-radius:3px}
+.monthLine i em{position:absolute;top:-3px;height:18px;width:2px;background:var(--text);transform:translateX(-1px)}
+#monthlyRead footer{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;line-height:1.5}
+@media(max-width:900px){#monthlyRead{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){#monthlyRead .card{padding:14px}#monthlyRead .monthLine{grid-template-columns:46px 1fr 110px;gap:5px;font-size:12px}}
+</style></head>
 <body>
 <div class="wrap">
   <div id="syncStatus" role="status" style="text-align:center;font-size:13px;color:var(--text);line-height:1.45;text-wrap:balance;margin-bottom:14px;font-variant-numeric:tabular-nums">Sincronizando dados financeiros…</div>
@@ -633,6 +646,7 @@ html.dark svg [fill="#ffffff"]{fill:#111827 !important}
   </div>
 
   <div class="grid kpis" id="kpis"></div>
+  <div id="monthlyRead"></div>
 
   <div class="grid layout-main">
     <section class="card">
@@ -1759,9 +1773,39 @@ function renderChartPeriodLabels(){
   ["saldoChart","receitaChart","fundoChart","utilitiesChart","internetGasChart","postalChart","homeroChart","rendimentosChart","inadimplenciaChart"]
     .forEach(id=>setChartPeriodLabel(id,state.start,state.end));
 }
+function monthlyRead(rows){
+  const target=document.getElementById("monthlyRead");
+  const recent=rows.slice(-6);
+  if(!recent.length){target.replaceChildren();return}
+  const index=m=>Number(m.slice(0,4))*12+Number(m.slice(5));
+  const lookup=new Map(state.data.main.map(r=>[index(r[0]),r]));
+  const income=r=>r && String(r[4]??"").trim() && Number.isFinite(Number(r[4]))?Number(r[4]):null;
+  const points=recent.map(r=>{
+    const prev=lookup.get(index(r[0])-1),before=closingBalance(prev);
+    return {month:esc(fmtMonth(r[0])),pending:r[1]==null,delta:r[1]==null||before==null?null:Math.round((r[1]-before)*100)/100,amount:income(r),prior:income(prev)};
+  });
+  const span=Math.max(.01,...points.map(p=>Math.abs(p.delta)));
+  const top=Math.max(.01,...points.flatMap(p=>[p.amount,p.prior]));
+  const line=(p,bar,value)=>'<div class="monthLine"><span>'+p.month+'</span><i aria-hidden="true">'+bar+'</i><strong>'+value+'</strong></div>';
+  const bar=(x,w,color)=>'<b style="left:'+x+'%;width:'+w+'%;background:'+color+'"></b>';
+  const tick=x=>'<em style="left:'+x+'%"></em>';
+  const card=(title,key,body,note)=>'<section class="card"><h2>'+title+'</h2><p>'+key+'</p>'+body+'<footer>'+note+'</footer></section>';
+  const changes=points.map(p=>{
+    const d=p.delta,w=Math.abs(d)/span*50;
+    return line(p,bar(d<0?50-w:50,w,d<0?"#e45757":"#059669")+tick(50),d==null?(p.pending?"Pendente":"Sem base"):(d>0?"+":"")+money(d));
+  }).join("");
+  const amounts=points.map(p=>line(p,(p.amount==null?"":bar(0,Math.max(0,p.amount)/top*100,"#3976ed"))+(p.prior==null?"":tick(Math.max(0,p.prior)/top*100)),p.amount==null?"Pendente":money(p.amount))).join("");
+  const last=points.at(-1),valid=points.filter(p=>p.delta!=null).at(-1);
+  let note=valid?valid.month+" · "+(valid.delta===0?"Saldo estável.":"O saldo "+(valid.delta>0?"melhorou":"piorou")+" em "+money(Math.abs(valid.delta))+"."):"Sem dois fechamentos consecutivos para comparar.";
+  if(last.pending)note=last.month+" · Fechamento pendente. "+(valid?note:"");
+  let diff=last.amount==null||last.prior==null?null:Math.round((last.amount-last.prior)*100)/100;
+  const detail=last.month+" · "+(diff==null?"Sem dados para comparar com o mês anterior.":diff===0?"Mesma arrecadação do mês anterior.":money(Math.abs(diff))+(diff>0?" a mais":" a menos")+" que no mês anterior"+(last.prior>0?" ("+(diff>0?"+":"")+(diff/last.prior).toLocaleString("pt-BR",{style:"percent",maximumFractionDigits:1})+")":"")+".");
+  const prefix=rows.length>6?"Últimos 6 meses do filtro · ":"";
+  target.innerHTML=card("Variação mensal do saldo",prefix+"← Piora &nbsp; · &nbsp; Melhora →",changes,note)+card("Arrecadação mensal",prefix+"Barra azul = mês indicado &nbsp; · &nbsp; Traço = mês anterior",amounts,detail);
+}
 function render(){
   const rows=filtered(balanceRows(state.data.main));
-  renderKPIs(rows);renderInsights(rows);renderTable(rows);
+  renderKPIs(rows);monthlyRead(rows);renderInsights(rows);renderTable(rows);
 
   const saldoEvolutionRows=filtered(withSaldoEvolution(state.data.main));
   lineChart("saldoChart",saldoEvolutionRows,[6],["Saldo de fechamento"],["#2563eb"]);
